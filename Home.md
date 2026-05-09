@@ -17,43 +17,48 @@ sequenceDiagram
     autonumber
     actor U as Assinante
     participant App as Interface (App)
-    participant Ctrl as Controlador
+    participant Ctrl as CtrlAssinarFeira
     participant DB as Banco de Dados
-    participant Oper as Operadora Cartão
+    participant Assin as Assinatura: Entidade
+    participant Oper as Operadora: Ator Secundário
 
+    U->>App: Informa celular
+    App->>Ctrl: validarAcesso(celular)
+    Ctrl-->>U: Envia SMS
+    U->>App: Código SMS
+    App->>Ctrl: confirmarCodigo(codigo)
 
-    U->>App: Informa número de celular
-    App->>Ctrl: solicitarCodigoSMS(celular)
-    Ctrl-->>U: Envia SMS via Gateway
-    U->>App: Insere código recebido
-    App->>Ctrl: validarCodigo(codigo)
-    Ctrl-->>App: Token de Acesso (Sucesso)
+    Note over App, DB: Seleção de Plano 
+    App->>Ctrl: buscarPlanos()
+    Ctrl->>DB: listarPlanosAtivos()
+    DB-->>App: Lista Planos
+    U->>App: Seleciona Plano
+    App->>Ctrl: iniciarAssinatura(plano)
+    Ctrl->>Assin: create(plano) %% PADRÃO CRIADOR
 
-
-    U->>App: Seleciona Plano de Assinatura
-    App->>Ctrl: buscarItensDisponiveis(plano)
-    Ctrl->>DB: listarProdutosSazonais()
-    DB-->>Ctrl: Lista de Frutas/Legumes
-    Ctrl-->>App: Exibe Catálogo
-    
-    rect rgb(245, 245, 245)
-    Note right of U: Seleção de Frutas e Legumes
-    U->>App: Seleciona itens e quantidades
-    App->>Ctrl: atualizarCestaTemporaria(itens)
+    rect rgb(240, 240, 240)
+    Note right of U: Montagem da Cesta 
+    loop Categorias (Frutas, Legumes, Verduras)
+        App->>Ctrl: buscarProdutos(categoria)
+        Ctrl->>DB: listarSazonais(categoria)
+        DB-->>App: Itens Disponíveis
+        U->>App: Escolhe Itens
+        App->>Ctrl: adicionarItens(lista)
+        Ctrl->>Assin: incluirNaCesta(lista) %% ESPECIALISTA
+    end
     end
 
-    U->>App: Informa Endereço de Entrega
-    App->>Ctrl: registrarPedido(endereco)
-    Ctrl->>DB: mudarStatus("Aguardando Aprovação")
+    Note over App, Oper: Pagamento e Protocolo 
+    U->>App: Endereço e Cartão
+    App->>Ctrl: finalizarAssinatura(end, cartao)
+    Ctrl->>Assin: registrarEndereco(end)
+    Ctrl->>Assin: mudarStatus("Aguardando Aprovação")
+    Ctrl->>Oper: autorizarTransacao(valor) 
+    Oper-->>Ctrl: Autorizado 
     
-    U->>App: Insere dados do Cartão
-    App->>Ctrl: processarPagamento(dadosCartao)
-    Ctrl->>Oper: autorizarTransacao(valor)
-    Oper-->>Ctrl: Pagamento Aprovado
-    
-    Ctrl->>DB: atualizarStatus("Aprovado")
-    Ctrl->>Ctrl: gerarProtocolo()
-    Ctrl-->>App: Exibe Sucesso e Protocolo 
+    Ctrl->>Assin: setStatus("Aprovado") 
+    Assin->>Assin: gerarProtocolo() 
+    Ctrl-->>App: Sucesso e Protocolo 
 ```
 ---
 
@@ -65,69 +70,62 @@ classDiagram
     class Assinante {
         -String celular
         -String email
-        +solicitarCodigoSMS()
-        +validarCodigo(String codigo)
         +vincularEndereco(Endereco end)
     }
 
     class Endereco {
         -String logradouro
-        -String numero
         -String cep
-        -String bairro
-        -String cidade
     }
 
     class Plano {
         -String nomePlano
         -double valorMensal
         -int limiteItens
-        +consultarRegras()
     }
 
     class CestaSemanal {
         -Date dataReferencia
-        -String statusCompra
-        -double valorTotal
+        -String status
         +adicionarProduto(Produto p, int qtd)
-        +confirmarCesta()
-    }
-
-    class Produto {
-        -String nome
-        -String categoria
-        -double precoUnid
-        +verificarEstoque()
+        +validarRegrasPlano(Plano p) %% ESPECIALISTA: Ela valida a si mesma
+        +calcularTotal() double
     }
 
     class Assinatura {
         -String idProtocolo
-        -Date dataInicio
-        -String statusAssinatura
-        +gerarProtocolo()
-        +ativarAssinatura()
+        -String status
+        +gerarCesta() CestaSemanal %% CRIADOR: Assinatura cria a cesta
+        +finalizarMes()
     }
 
     class Pagamento {
-        -String numeroCartao
-        -String nomeTitular
-        -String validade
-        -String cvv
-        -String statusPagamento
-        +validarPagamento()
-        +emitirComprovante()
+        -String status
+        +autorizar(double valor) boolean
     }
 
     class ControladorAssinatura {
-        +buscarItensDisponiveis(plano)
-        +processarPedido(cesta, pagamento)
-        +validarItensCesta()
+        %% INVENÇÃO PURA: Orquestra, mas não faz a lógica pesada
+        +iniciarProcesso(celular)
+        +confirmarEscolhas(listaProdutos)
+        +executarPagamento(dadosCartao)
+    }
+    class Produto {
+        -int idProduto
+        -String nome
+        -String categoria
+        -double precoUnid
+        -int estoqueDisponivel
+        +verificarEstoque(int qtdDesejada) boolean
+        +atualizarPreco(double novoPreco)
+        +getDadosDeta lhados() String
     }
 
-    Assinante "1" -- "1..*" Endereco : possui
-    Assinante "1" -- "0..*" Assinatura : mantém
-    Assinatura "1" -- "1" Plano : baseada em
-    Assinatura "1" -- "0..*" CestaSemanal : gera
-    CestaSemanal "*" -- "1..*" Produto : contém
-    CestaSemanal "1" -- "1" Pagamento : vincula
-    ControladorAssinatura ..> Assinatura : gerencia
+    Assinante "1" *-- "1..*" Endereco
+    Assinante "1" --> "0..*" Assinatura
+    Assinatura "1" o-- "1" Plano
+    Assinatura "1" *-- "0..*" CestaSemanal
+    CestaSemanal "*" --> "1..*" Produto
+    CestaSemanal "1" -- "1" Pagamento
+    ControladorAssinatura ..> Assinatura : orquestra
+    ControladorAssinatura ..> Pagamento : solicita
